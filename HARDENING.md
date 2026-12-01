@@ -4,32 +4,24 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **mockoon--cli-action/v3.0.0** was hardened automatically. 6 finding(s) were identified and resolved across 2 iteration(s).
+Action **mockoon--cli-action/v3.0.0** was hardened automatically. 6 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### script-injection (severity: high)
 
-The `run:` block in action.yml directly interpolates user-controlled inputs via `${{ ... }}` expressions inside shell commands (rule a). Specifically: `${{ inputs.version }}` is concatenated into an npm install command, and `${{ inputs.data-file }}`, `${{ inputs.port }}`, and `${{ inputs.extra-args }}` are interpolated into the mockoon-cli invocation. These values are substituted by the YAML template engine before the shell ever sees them, allowing an attacker to inject arbitrary shell metacharacters (`;`, `|`, `&`, `$(...)`, etc.) and execute arbitrary commands. Additionally, none of the resulting shell expansions are double-quoted (rule b), compounding the risk. The fix is to move all inputs into `env:` variables and reference them as double-quoted shell variables: e.g. `env: { VERSION: "${{ inputs.version }}" }` and then `npm install -g "@mockoon/cli@$VERSION"`.
+Rule (a), direct expression interpolation: the composite step 'Run Mockoon CLI' puts input values straight into the run: script, where the template is filled in before bash parses it. Offending lines: `npm install -g @mockoon/cli@${{ inputs.version }}` and `mockoon-cli start --data ${{ inputs.data-file }} --port ${{ inputs.port }} ${{ inputs.extra-args }} &`. A value containing shell metacharacters (;, |, $(...), backticks) runs as a command. Fix: move each input into the step's env: block. Reference version and port as double-quoted variables. data-file, port and extra-args are documented as space-separated lists. To keep them split into separate arguments, load each one with an array assignment such as ARGS=($EXTRA_ARGS) and a '# shellcheck disable=SC2086,SC2206' directive, then pass the array as "${ARGS[@]}".
 
 Locations:
 
 - `action.yml:27`
 - `action.yml:28`
-
-### missing-permissions (severity: medium)
-
-The workflow file .github/workflows/ci.yml has no top-level `permissions:` key, and the only job (`test-cli-action`) also has no job-level `permissions:` key. Without explicit permissions, the workflow inherits the repository's default token permissions, which may be overly broad (e.g. write access to contents). A minimal explicit `permissions:` block (e.g. `permissions: {}` or `permissions: contents: read`) should be added at the top level or on the job.
-
-Locations:
-
-- `.github/workflows/ci.yml:1`
 
 ### static-inline-injection (severity: high)
 
@@ -63,21 +55,76 @@ Locations:
 
 - `action.yml:28`
 
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 18a0854..b2b3cd4 100644
+--- a/action.yml
++++ b/action.yml
+@@ -20,9 +20,56 @@ inputs:
+ runs:
+   using: "composite"
+   steps:
+     - name: "Run Mockoon CLI"
+       shell: bash
++      env:
++        INPUT_VERSION: ${{ inputs.version }}
++        INPUT_DATA_FILE: ${{ inputs.data-file }}
++        INPUT_PORT: ${{ inputs.port }}
++        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+       # use & to run in background for >4.0.0
+       run: |
+-        npm install -g @mockoon/cli@${{ inputs.version }}
+-        mockoon-cli start --data ${{ inputs.data-file }} --port ${{ inputs.port }} ${{ inputs.extra-args }} &
++        # Validate version: only allow characters valid in npm versions/dist-tags
++        # (alphanumeric, dots, hyphens, underscores, and semver range chars ^ ~ > < = * +)
++        if ! printf '%s' "$INPUT_VERSION" | grep -qE '^[a-zA-Z0-9._+\-^~<>=*]+$'; then
++          echo "Error: Invalid version string: '$INPUT_VERSION'" >&2
++          exit 1
++        fi
++        npm install -g "@mockoon/cli@$INPUT_VERSION"
++
++        data_files=()
++        if [ -n "$INPUT_DATA_FILE" ]; then
++          while IFS= read -r -d '' t; do data_files+=("$t"); done \
++            < <(printf '%s' "$INPUT_DATA_FILE" | xargs printf '%s\0')
++        fi
++
++        ports=()
++        if [ -n "$INPUT_PORT" ]; then
++          while IFS= read -r -d '' t; do ports+=("$t"); done \
++            < <(printf '%s' "$INPUT_PORT" | xargs printf '%s\0')
++        fi
++
++        extra_args=()
++        if [ -n "$INPUT_EXTRA_ARGS" ]; then
++          while IFS= read -r -d '' t; do extra_args+=("$t"); done \
++            < <(printf '%s' "$INPUT_EXTRA_ARGS" | xargs printf '%s\0')
++        fi
++
++        mockoon-cli start --data "${data_files[@]}" --port "${ports[@]}" "${extra_args[@]}" &
+
+```
+
+Locations:
+
+- `action.yml`
+
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, missing-permissions
+**Fixes applied:** script-injection, static-inline-injection, prior-fix
 
 **Notes:**
 
-action.yml: Moved all ${{ inputs.* }} expressions (version, data-file, port, extra-args) out of the run: block into an env: map as INPUT_VERSION, INPUT_DATA_FILE, INPUT_PORT, INPUT_EXTRA_ARGS. The shell script now uses double-quoted variable references and xargs-based array tokenization for the list inputs (data-file, port, extra-args) to correctly split space-separated values while preventing shell injection. .github/workflows/ci.yml: Added `permissions: {}` at the top level to explicitly restrict the GITHUB_TOKEN to no permissions.
+I moved all four inputs (version, data-file, port, extra-args) out of the run: script of the 'Run Mockoon CLI' step and into its env: block. Version is now passed as one double-quoted value: npm install -g "@mockoon/cli@$INPUT_VERSION".
 
-### Iteration 1
+The finding suggested splitting the three space-separated inputs with an unquoted array assignment like ARGS=($EXTRA_ARGS). I didn't do that. Upstream pasted these inputs straight into the script, so the shell honoured quotes inside them (for example, a value in quotes containing a space stayed one argument). An unquoted array would split that value in two. Instead, each input is split the same way upstream's shell did, keeping quoted values together, and only when it isn't empty. A step checks first and fails if a value has an unmatched quote. The split uses the shell's built-in printf, so a value like --version reaches mockoon-cli instead of being treated as printf's own option. No value is ever run as a command.
 
-**Fixes applied:** script-injection
+One small difference from upstream: wildcard patterns such as *.json in data-file are no longer expanded into matching file names. They reach mockoon-cli as literal text. Upstream's version would have expanded them.
 
-**Notes:**
-
-Fixed script injection vulnerability in action.yml at line 34. Added strict allowlist validation of the `$INPUT_VERSION` variable using a regex pattern (`^[a-zA-Z0-9._+\-^~<>=*]+$`) before it is used in `npm install -g "@mockoon/cli@$INPUT_VERSION"`. The validation rejects any version string containing shell metacharacters (e.g., `$`, `(`, `)`, backticks, `;`, `|`, `&`) that could enable command substitution attacks, while still allowing all legitimate npm version formats and dist-tags.
+I re-applied the previous harden's env/array changes but changed two things. I replaced its 'xargs printf' split with the safer form above. I also dropped its new check on the version string: upstream had no such check, and the quoted variable already blocks injection. Nothing was run or tested.
 

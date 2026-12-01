@@ -46,30 +46,27 @@ runs:
         INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
       # use & to run in background for >4.0.0
       run: |
-        # Validate version: only allow characters valid in npm versions/dist-tags
-        # (alphanumeric, dots, hyphens, underscores, and semver range chars ^ ~ > < = * +)
-        if ! printf '%s' "$INPUT_VERSION" | grep -qE '^[a-zA-Z0-9._+\-^~<>=*]+$'; then
-          echo "Error: Invalid version string: '$INPUT_VERSION'" >&2
-          exit 1
-        fi
         npm install -g "@mockoon/cli@$INPUT_VERSION"
 
         data_files=()
         if [ -n "$INPUT_DATA_FILE" ]; then
+          printf '%s' "$INPUT_DATA_FILE" | xargs -r true >/dev/null
           while IFS= read -r -d '' t; do data_files+=("$t"); done \
-            < <(printf '%s' "$INPUT_DATA_FILE" | xargs printf '%s\0')
+            < <(printf '%s' "$INPUT_DATA_FILE" | xargs -r sh -c 'printf "%s\0" "$@"' sh)
         fi
 
         ports=()
         if [ -n "$INPUT_PORT" ]; then
+          printf '%s' "$INPUT_PORT" | xargs -r true >/dev/null
           while IFS= read -r -d '' t; do ports+=("$t"); done \
-            < <(printf '%s' "$INPUT_PORT" | xargs printf '%s\0')
+            < <(printf '%s' "$INPUT_PORT" | xargs -r sh -c 'printf "%s\0" "$@"' sh)
         fi
 
         extra_args=()
         if [ -n "$INPUT_EXTRA_ARGS" ]; then
+          printf '%s' "$INPUT_EXTRA_ARGS" | xargs -r true >/dev/null
           while IFS= read -r -d '' t; do extra_args+=("$t"); done \
-            < <(printf '%s' "$INPUT_EXTRA_ARGS" | xargs printf '%s\0')
+            < <(printf '%s' "$INPUT_EXTRA_ARGS" | xargs -r sh -c 'printf "%s\0" "$@"' sh)
         fi
 
         mockoon-cli start --data "${data_files[@]}" --port "${ports[@]}" "${extra_args[@]}" &
