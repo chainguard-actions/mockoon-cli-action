@@ -4,41 +4,24 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **mockoon--cli-action/v2.0.0** was hardened automatically. 6 finding(s) were identified and resolved across 1 iteration(s).
+Action **mockoon--cli-action/v2.0.0** was hardened automatically. 5 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### script-injection (severity: high)
 
-The `run:` block in action.yml directly interpolates GitHub Actions expressions for user-controlled inputs into shell commands without any env-var indirection or quoting. Specifically: `npm install -g @mockoon/cli@${{ inputs.version }}` and `mockoon-cli start --data ${{ inputs.data-file }} --port ${{ inputs.port }} &`. An attacker calling this composite action can supply values containing shell metacharacters (e.g. `; malicious-command #`) to achieve arbitrary command execution on the runner. Sub-rule (a): direct expression interpolation inside a `run:` block.
+Rule (a): the GitHub Actions expressions inputs.version, inputs.data-file and inputs.port are written straight into the run: script of the 'Run Mockoon CLI' composite step. Offending lines: `npm install -g @mockoon/cli@${{ inputs.version }}` and `mockoon-cli start --data ${{ inputs.data-file }} --port ${{ inputs.port }} &`. A value containing shell metacharacters (;, |, $(...), backticks) would run as a command. Fix: pass each input through an env: variable and use it double-quoted in the script, for example "@mockoon/cli@${VERSION}", --data "$DATA_FILE" and --port "$PORT".
 
 Locations:
 
-- `action.yml:21`
-
-### unpinned-uses (severity: high)
-
-The workflow file .github/workflows/ci.yml references actions using mutable version tags instead of pinned 40-character commit SHAs, making the workflow vulnerable to supply-chain attacks if those tags are moved. Unpinned references: `actions/checkout@v3`, `actions/setup-node@v3`, `mockoon/cli-action@v2`.
-
-Locations:
-
-- `.github/workflows/ci.yml:13`
-- `.github/workflows/ci.yml:15`
-- `.github/workflows/ci.yml:18`
-
-### missing-permissions (severity: medium)
-
-The workflow file .github/workflows/ci.yml has no top-level `permissions:` key and the single job `test-cli-action` also has no job-level `permissions:` key. Without explicit permissions, the workflow inherits the repository default (typically `write` for all scopes on private repos, or the organization default), granting broader access than necessary.
-
-Locations:
-
-- `.github/workflows/ci.yml:1`
+- `action.yml:24`
+- `action.yml:25`
 
 ### static-inline-injection (severity: high)
 
@@ -64,13 +47,44 @@ Locations:
 
 - `action.yml:25`
 
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 6669f7a..0091df0 100644
+--- a/action.yml
++++ b/action.yml
+@@ -17,9 +17,30 @@ inputs:
+ runs:
+   using: "composite"
+   steps:
+     - name: "Run Mockoon CLI"
+       shell: bash
++      env:
++        MOCKOON_VERSION: ${{ inputs.version }}
++        MOCKOON_DATA_FILE: ${{ inputs.data-file }}
++        MOCKOON_PORT: ${{ inputs.port }}
+       # use & to run in background for >4.0.0
+       run: |
+-        npm install -g @mockoon/cli@${{ inputs.version }}
+-        mockoon-cli start --data ${{ inputs.data-file }} --port ${{ inputs.port }} &
++        npm install -g "@mockoon/cli@${MOCKOON_VERSION}"
++        mockoon-cli start --data "$MOCKOON_DATA_FILE" --port "$MOCKOON_PORT" &
+
+```
+
+Locations:
+
+- `action.yml`
+
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, static-inline-injection, unpinned-uses, missing-permissions
+**Fixes applied:** script-injection, static-inline-injection, prior-fix
 
 **Notes:**
 
-Fixed action.yml: moved all three ${{ inputs.* }} expressions (version, data-file, port) out of the run: block into an env: block as MOCKOON_VERSION, MOCKOON_DATA_FILE, and MOCKOON_PORT; shell script now references them as quoted env vars. Fixed ci.yml: pinned actions/checkout@v3 → SHA a37ce91..., actions/setup-node@v3 → SHA 3235b87..., mockoon/cli-action@v2 → SHA 971589e... with original tags in comments; added top-level `permissions: {}` to enforce least privilege.
+Moved inputs.version, inputs.data-file and inputs.port into the env: block of the 'Run Mockoon CLI' step (MOCKOON_VERSION, MOCKOON_DATA_FILE, MOCKOON_PORT) and referenced them double-quoted in the run script, re-applying the prior harden patch.
 
